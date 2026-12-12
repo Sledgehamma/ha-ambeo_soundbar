@@ -56,7 +56,17 @@ class AmbeoMediaPlayer(AmbeoBaseEntity, MediaPlayerEntity):
         """Initialize the Ambeo media player entity."""
         super().__init__(coordinator, device, None, "player")
         self._max_volume = 100
-        self._volume_step = coordinator.get_volume_step()
+        # Ratio between the scale shown by the soundbar display and the
+        # native player:volume scale. It is 1.0 on the Plus/Mini, and 0.5 on
+        # the Max, whose native range (0-100) is twice its display scale
+        # (0-50). Reporting the volume on the display scale keeps clients
+        # that mirror the percentage (e.g. the Unfolded Circle Remote) in
+        # sync with the number shown on the soundbar. Refs #44, #126.
+        display_volume_max = coordinator.get_display_volume_max()
+        self._display_scale = (
+            display_volume_max / self._max_volume if display_volume_max else 1.0
+        )
+        self._volume_step = coordinator.get_volume_step() * self._display_scale
         self._last_title: str | None = None
 
     @property
@@ -148,9 +158,17 @@ class AmbeoMediaPlayer(AmbeoBaseEntity, MediaPlayerEntity):
 
     @property
     def volume_level(self) -> float | None:
-        """Return the volume level."""
+        """Return the volume level, on the scale shown by the display.
+
+        On the Max the native player:volume range is twice the display
+        scale, so the percentage matches the number on the soundbar
+        display; 1.0 (100 %) still corresponds to the device maximum.
+        """
         if self.coordinator.data and "volume" in self.coordinator.data:
-            return float(self.coordinator.data["volume"] / self._max_volume)
+            return float(
+                self.coordinator.data["volume"] * self._display_scale
+                / self._max_volume
+            )
         return None
 
     @property
@@ -273,8 +291,10 @@ class AmbeoMediaPlayer(AmbeoBaseEntity, MediaPlayerEntity):
         )
 
     async def async_set_volume_level(self, volume: float) -> None:
-        """Set the volume level."""
-        await self.coordinator.async_set_volume(volume * self._max_volume)
+        """Set the volume level, given on the scale shown by the display."""
+        await self.coordinator.async_set_volume(
+            volume / self._display_scale * self._max_volume
+        )
 
     @property
     def is_volume_muted(self) -> bool | None:
